@@ -1,19 +1,26 @@
 # Testing this project
 
-## What's here and verified
+## Current validation status
 
-| Service | Location | Tests | Status |
-|---|---|---|---|
-| `shared` | `shared/tests/` | JWT + password hashing | 9/9 passing |
-| `auth-service` | `auth-service/tests/` | register/login/refresh/me, business logic + API | 15/15 passing |
-| `document-service` | `document-service/tests/` | upload/list/get, ownership isolation, chunker properties | 17/17 passing |
-| `chat-service` | `chat-service/tests/` | RAG query, owner_id enforcement, caching | 9/9 passing |
-| `ai-worker-service` | `ai-worker-service/tests/` | FaissStore owner isolation, Celery task, embedder, search route | 18/18 passing |
-| `gateway-service` | `gateway-service/tests/` | proxy forwarding, header allowlist, rate limiting | 9/9 passing |
+The test inventory below was inherited from the repository's earlier
+revision. That revision documented 77 passing tests. Those historical counts
+are **not** a verified result for this hardening branch.
 
-**77/77 tests, all from actual `pytest` runs against this codebase** (not
-just written-and-assumed) - see "How I verified this" at the bottom if you
-want to reproduce that.
+This branch adds tests for Gemini API-key headers, conversation history,
+rate-limit identity, atomic Redis rate limiting, structured JSON logging,
+and an authenticated chat API-to-RAG flow. The current pass count must come
+from the [GitHub Actions workflow](.github/workflows/ci.yml), not from the
+historical table or from the presence of test files.
+
+| Service | Location | Main test areas |
+|---|---|---|
+| `shared` | `shared/tests/` | JWT, password hashing, Redis Pub/Sub, atomic rate limiting, logging |
+| `auth-service` | `auth-service/tests/` | register/login/refresh/me, business logic and API |
+| `document-service` | `document-service/tests/` | upload/list/get, ownership isolation, chunker properties |
+| `chat-service` | `chat-service/tests/` | RAG query, ownership, caching, Gemini headers, history and API integration |
+| `ai-worker-service` | `ai-worker-service/tests/` | FAISS ownership, Celery tasks, embedding and search routes |
+| `gateway-service` | `gateway-service/tests/` | proxy forwarding, header allowlist and rate limiting |
+
 
 ### Two real bugs found and fixed along the way
 
@@ -148,83 +155,24 @@ Everything planned is done and verified, but if you want to go deeper:
 
 ## CI
 
-Once you're happy with the coverage, a minimal GitHub Actions job that
-respects the "one process per service" rule above:
+The repository now has a GitHub Actions matrix in
+`.github/workflows/ci.yml`. It uses Python 3.12 and runs each service's
+suite from that service's own directory, avoiding the conflicting top-level
+`app` module names.
 
-```yaml
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        service: [shared, auth-service, document-service, chat-service, ai-worker-service, gateway-service]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -e . pytest pytest-asyncio httpx fastapi \
-                 "sqlalchemy>=2.0" asyncpg "pydantic[email]" \
-                 "python-jose[cryptography]" "passlib[bcrypt]==1.7.4" \
-                 "bcrypt==4.0.1" python-multipart redis tenacity \
-                 structlog pymupdf faiss-cpu numpy celery hypothesis
-      - run: |
-          export POSTGRES_HOST=localhost POSTGRES_PORT=5432 POSTGRES_DB=test \
-                 POSTGRES_USER=test POSTGRES_PASSWORD=test \
-                 JWT_SECRET_KEY=test JWT_ALGORITHM=HS256 ACCESS_TOKEN_EXPIRE_MINUTES=30 \
-                 REDIS_HOST=localhost REDIS_PORT=6379 \
-                 RABBITMQ_HOST=localhost RABBITMQ_PORT=5673 RABBITMQ_USER=guest RABBITMQ_PASSWORD=guest \
-                 EMBEDDING_MODEL=fake-model VECTOR_STORE_DIR=/tmp/vs UPLOAD_DIR=/tmp/up
-          cd ${{ matrix.service == 'shared' && '.' || matrix.service }}
-          pytest ${{ matrix.service == 'shared' && 'shared/tests' || '' }} -q
-```
+The workflow installs `.[dev]`; the heavy sentence-transformers model
+dependency is deliberately isolated in the `[ai]` extra. The AI-worker tests
+stub the embedding model, so downloading model weights is not required just
+to run the unit/API test suite.
 
-## How I verified this
+Check the Actions tab for the latest run and its per-service job results.
+A workflow file being present is not evidence that the tests passed.
 
-For all six of these (`shared`, `auth-service`, `document-service`,
-`chat-service`, `ai-worker-service`, `gateway-service`), I didn't just write
-these tests - I built a venv, installed each service's real dependencies,
-mimicked exactly what your `Dockerfile` does (copying only `pyproject.toml`
-+ `README.md` + `shared/` into a clean build context before
-`pip install -e .`), exported the env vars above, and ran `pytest` for
-real. That process caught and fixed several bugs **in my test code** (not
-your app) along the way:
+## Historical verification notes
 
-- Asserted `403` for a missing auth header; your FastAPI version's
-  `HTTPBearer` actually returns `401`.
-- An in-memory fake repository did an exact dict lookup by UUID object,
-  but real code passes JWT `sub` claims as plain strings - needed to
-  normalize both sides the way Postgres/asyncpg would.
-- Asserted two JWTs minted in the same second would have different
-  signatures - they don't, because JWTs are deterministic for identical
-  claims. Not a meaningful assertion.
-- Wired chat-service's API test through `app.dependency_overrides` for
-  `RAGService` before realizing it's attached to `app.state` during
-  lifespan, not injected via `Depends()` - fixed by setting
-  `app.state.rag_service` directly instead.
-- For `ai-worker-service`, I empirically confirmed (rather than assumed)
-  that calling a bound Celery task's `.run()` directly outside a real
-  worker context makes `self.retry(exc=exc)` re-raise the original
-  exception instead of doing real retry bookkeeping - that's what the
-  `pytest.raises(...)` failure-path tests in `test_tasks.py` rely on.
+The prior revision included a detailed account of test runs and bug fixes.
+That account is retained in the repository's history, but it is not repeated
+as a claim that the current hardening branch has already passed. Re-run the
+workflow after each material change and use the reported job results as the
+source of truth.
 
-I also used the `ai-worker-service` and `gateway-service` suites to
-directly re-verify the `owner_id` fix from earlier in this conversation:
-I temporarily reverted the `owner_id` line in `tasks.py` back to its old
-(unfixed) form and reran `test_tasks.py` - it failed with a clear
-"expected call not found" error naming exactly the missing `owner_id`
-argument, then passed clean again once the fix was restored. That's the
-same thing I'd done earlier for `chat_query_route.py` - proof these tests
-actually exercise the fix rather than rubber-stamping it.
-
-That's the value of actually running tests rather than eyeballing them:
-several of these would have been silent false-positives (tests that pass
-regardless of whether the app is correct) if I'd shipped them unverified.
-
-The `chunker.py` bugs went through the same discipline, one level further:
-the first property test I wrote (`test_chunking_with_no_overlap_never_loses_or_corrupts_content`)
-failed immediately against the real code with a hypothesis-shrunk minimal
-example. I fixed it, and the *fix itself* introduced a second bug
-(`RecursionError` on a specific edge case) that a second property test
-caught before it ever reached you. The final version passed a 3,000-example
-stress run (well beyond the suite's normal 200-300 examples per property)
-with zero failures before I called it done.
