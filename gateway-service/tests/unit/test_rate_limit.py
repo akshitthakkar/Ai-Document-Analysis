@@ -26,18 +26,16 @@ async def test_blocked_request_returns_429_with_expected_body(monkeypatch):
     }
 
 @pytest.mark.asyncio
-async def test_identity_prefers_authorization_header_over_client_ip(monkeypatch):
+async def test_identity_uses_client_ip_even_when_authorization_changes(monkeypatch):
     is_allowed = AsyncMock(return_value =(True,10))
     monkeypatch.setattr(rate_limit_module._limiter , "is_allowed",is_allowed)
 
     async with AsyncClient(transport=ASGITransport(app=app),base_url="http://test") as ac :
-        await ac.get("/api/v1/health/",headers={"Authorization":"Bearer same-user-token"})
-        await ac.get("/api/v1/health/",headers={"Authorization":"Bearer same-user-token"})
+        await ac.get("/api/v1/health/",headers={"Authorization":"Bearer token-one"})
+        await ac.get("/api/v1/health/",headers={"Authorization":"Bearer token-two"})
 
-    # Both calls should be rate-limited under the *same* identity (the
-    # token), regardless of which client/connection made the request -
-    # otherwise a user behind a shared/rotating IP could dodge limits, or
-    # unrelated users behind the same IP could rate-limit each other.
-    first_identity= is_allowed.await_args_list[0].args[0]
+    # Caller-controlled bearer values must not create separate buckets or
+    # leak credentials into Redis keys. ASGITransport uses 127.0.0.1 by default.
+    first_identity=is_allowed.await_args_list[0].args[0]
     second_identity=is_allowed.await_args_list[1].args[0]
-    assert first_identity == second_identity == "Bearer same-user-token"
+    assert first_identity == second_identity == "127.0.0.1"
