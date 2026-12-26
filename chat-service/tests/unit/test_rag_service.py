@@ -168,3 +168,32 @@ async def test_two_users_with_the_same_session_id_get_independent_history(rag_se
     bob_history = await service._sessions.get(service._history_key("user-b", "shared-session-id"))
     assert [h["question"] for h in alice_history] == ["Alice's question"]
     assert [h["question"] for h in bob_history] == ["Bob's question"]
+
+
+@pytest.mark.asyncio
+async def test_answer_sends_recent_history_to_llm(rag_service_with_mocked_dependencies):
+    service = rag_service_with_mocked_dependencies
+    service._worker_client.post.return_value = make_search_response([])
+    service._sessions.get = AsyncMock(return_value=[
+        {"question": "What is the report about?", "answer": "It discusses revenue."}
+    ])
+
+    await service.answer("session-1", "What was its revenue?", top_k=5, owner_id="user-abc")
+
+    prompt = service._llm_client.generate.await_args.args[0]
+    assert "What is the report about?" in prompt
+    assert "It discusses revenue." in prompt
+    assert "What was its revenue?" in prompt
+
+
+@pytest.mark.asyncio
+async def test_history_is_bounded_to_six_turns(rag_service_with_mocked_dependencies):
+    service = rag_service_with_mocked_dependencies
+    service._sessions = _InMemorySessions()
+    for index in range(8):
+        await service._append_history("user-a", "session-a", f"q{index}", f"a{index}")
+
+    history = await service._get_history("user-a", "session-a")
+    assert len(history) == 6
+    assert history[0]["question"] == "q2"
+    assert history[-1]["question"] == "q7"
