@@ -9,15 +9,13 @@ services:
     command: ["postgres", "-c", "wal_level=logical"]
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       POSTGRES_DB: ai_documents
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      # host:container - was "5433:5432" which silently pointed every
-      # locally-run process (POSTGRES_PORT=5432 in .env) at whatever
-      # Postgres happens to be listening on the HOST's port 5432
-      # instead of this container. Keeping it 5432:5432 keeps
-      # .env / .env.example / this file all in agreement.
+      # Host port 5434 avoids colliding with a locally installed PostgreSQL.
+      # Containers connect to postgres:5432; host-run processes use localhost:5434.
       - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -78,6 +76,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
     working_dir: /app/auth-service
@@ -95,6 +94,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
     working_dir: /app/document-service
@@ -119,6 +119,7 @@ services:
       - 8001:8001
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
     command: uvicorn app.main:app --app-dir auth-service --host 0.0.0.0 --port 8001
@@ -140,6 +141,7 @@ services:
     environment:
       AI_WORKER_SERVICE_URL: http://ai-worker-service:8004
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
       UPLOAD_DIR: /app/uploads
@@ -168,6 +170,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
       AUTH_SERVICE_URL: http://auth-service:8001
@@ -189,6 +192,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
       UPLOAD_DIR: /app/uploads
@@ -217,6 +221,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
       UPLOAD_DIR: /app/uploads
@@ -242,6 +247,7 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
       REDIS_HOST: redis
       RABBITMQ_HOST: rabbitmq-celery
       UPLOAD_DIR: /app/uploads
