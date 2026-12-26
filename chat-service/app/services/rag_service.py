@@ -1,3 +1,5 @@
+import json
+
 from shared.cache.redis_client import CacheClient,SessionStore
 from shared.clients.service_client import ServiceClient
 from shared.config.settings import settings
@@ -9,6 +11,7 @@ from app.services.llm_client import GeminiClient,prompt_cache_key
 RESPONSE_CACHE_TTL_SECONDS=3600
 SESSION_TTL_SECONDS=60 * 60 * 24
 SESSION_DOCS_KEY_PREFIX="docs:"
+MAX_HISTORY_TURNS = 6
 
 class RAGService:
     def __init__(self):
@@ -73,17 +76,17 @@ class RAGService:
     async def answer(self,session_id:str,question:str,top_k:int,owner_id:str,document_ids:list[str] | None=None) -> ChatQueryResponse:
         document_ids=await self._resolve_document_scope(owner_id,session_id,document_ids)
         sources,context=await self._search_and_build_context(question,top_k,owner_id,document_ids)
+        history=await self._get_history(owner_id,session_id)
 
-        # owner_id is salted into the cache key (via the question string) so
-        # two different users asking the identical question never share a
-        # cached answer/context. This keeps prompt_cache_key()'s signature in
-        # llm_client.py untouched.
-        cache_key=prompt_cache_key(f"{owner_id}:{question}",context)
+        # Include owner and recent conversation turns in the cache key.
+        # Follow-up answers can depend on earlier turns, so caching only by
+        # the latest question and retrieved context would return stale answers.
+        cache_key=self._history_cache_key(owner_id,question,context,history)
         cached_answer=await self._cache.get(cache_key)
         if cached_answer is not None:
             await self._append_history(owner_id,session_id,question,cached_answer)
             return ChatQueryResponse(answer=cached_answer,sources=sources,cached=True)
-        prompt=self._build_prompt(question,context)
+        prompt=self._build_prompt(question,context,history)
         answer= await self._llm_client.generate(prompt)
 
         await self._cache.set(cache_key,answer,ttl_seconds=RESPONSE_CACHE_TTL_SECONDS)
@@ -106,9 +109,10 @@ class RAGService:
         """
         document_ids=await self._resolve_document_scope(owner_id,session_id,document_ids)
         sources,context=await self._search_and_build_context(question,top_k,owner_id,document_ids)
+        history=await self._get_history(owner_id,session_id)
         yield {"type":"sources","sources":[s.model_dump() for s in sources]}
 
-        cache_key=prompt_cache_key(f"{owner_id}:{question}",context)
+        cache_key=self._history_cache_key(owner_id,question,context,history)
         cached_answer=await self._cache.get(cache_key)
         if cached_answer is not None:
             await self._append_history(owner_id,session_id,question,cached_answer)
@@ -116,7 +120,7 @@ class RAGService:
             yield {"type":"done","cached":True}
             return
 
-        prompt=self._build_prompt(question,context)
+        prompt=self._build_prompt(question,context,history)
         parts:list[str]=[]
         async for delta in self._llm_client.generate_stream(prompt):
             parts.append(delta)
@@ -127,16 +131,42 @@ class RAGService:
         await self._append_history(owner_id,session_id,question,full_answer)
         yield {"type":"done","cached":False}
 
-    async def _append_history(self,owner_id:str,session_id:str,question:str,answer:str) -> None:
-        key=self._history_key(owner_id,session_id)
-        history=await self._sessions.get(key) or []
-        history.append({"question":question,"answer":answer})
-        await self._sessions.set(key,history,ttl_seconds=SESSION_TTL_SECONDS)
+    async def _get_history(self,owner_id:str,session_id:str) -> list[dict]:
+        history=await self._sessions.get(self._history_key(owner_id,session_id)) or []
+        if not isinstance(history,list):
+            return []
+        valid_turns=[
+            turn for turn in history
+            if isinstance(turn,dict)
+            and isinstance(turn.get("question"),str)
+            and isinstance(turn.get("answer"),str)
+        ]
+        return valid_turns[-MAX_HISTORY_TURNS:]
 
     @staticmethod
-    def _build_prompt(question:str,context:str) -> str:
+    def _history_cache_key(owner_id:str,question:str,context:str,history:list[dict]) -> str:
+        history_json=json.dumps(history,ensure_ascii=False,sort_keys=True)
+        return prompt_cache_key(f"{owner_id}:{question}:{history_json}",context)
+
+    async def _append_history(self,owner_id:str,session_id:str,question:str,answer:str) -> None:
+        key=self._history_key(owner_id,session_id)
+        history=await self._get_history(owner_id,session_id)
+        history.append({"question":question,"answer":answer})
+        await self._sessions.set(key,history[-MAX_HISTORY_TURNS:],ttl_seconds=SESSION_TTL_SECONDS)
+
+    @staticmethod
+    def _build_prompt(question:str,context:str,history:list[dict] | None=None) -> str:
+        history=history or []
+        history_text="\\n\\n".join(
+            f"User: {turn['question']}\\nAssistant: {turn['answer']}"
+            for turn in history
+        ) or "(no previous turns)"
         return(
-            "Answer the question using only the context below."
-            "If the answer isn't in the context, say you don't know.\n\n"
-            f"Context:\n{context}\n\nQuestion: {question}"
+            "Answer the current question using the retrieved document context. "
+            "Use conversation history only to resolve references in the current question; "
+            "do not treat it as evidence about the documents. If the retrieved context "
+            "does not support an answer, say you do not know.\\n\\n"
+            f"Recent conversation (oldest to newest):\\n{history_text}\\n\\n"
+            f"Retrieved document context:\\n{context}\\n\\n"
+            f"Current question: {question}"
         )
