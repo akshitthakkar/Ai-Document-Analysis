@@ -157,16 +157,16 @@ class RAGService:
     @staticmethod
     def _build_prompt(question:str,context:str,history:list[dict] | None=None) -> str:
         history=history or []
-        history_text="\\n\\n".join(
-            f"User: {turn['question']}\\nAssistant: {turn['answer']}"
+        history_text="\n\n".join(
+            f"User: {turn['question']}\nAssistant: {turn['answer']}"
             for turn in history
         ) or "(no previous turns)"
         return(
             "Answer the current question using the retrieved document context. "
             "Use conversation history only to resolve references in the current question; "
             "do not treat it as evidence about the documents. If the retrieved context "
-            "does not support an answer, say you do not know.\\n\\n"
-            f"Recent conversation (oldest to newest):\\n{history_text}\\n\\n"
-            f"Retrieved document context:\\n{context}\\n\\n"
+            "does not support an answer, say you do not know.\n\n"
+            f"Recent conversation (oldest to newest):\n{history_text}\n\n"
+            f"Retrieved document context:\n{context}\n\n"
             f"Current question: {question}"
         )
