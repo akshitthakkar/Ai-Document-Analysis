@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
     # CUDA-enabled wheel (1-2GB+) even though nothing here uses a GPU -
     # this one line is the single biggest size saving in this image.
     pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --no-cache-dir -e . && \
+    pip install --no-cache-dir -e ".[ai]" && \
     # Strip test suites and bytecode caches that ship inside dependencies
     find /opt/venv -type d -name "tests" -prune -exec rm -rf {} + && \
     find /opt/venv -type d -name "test" -prune -exec rm -rf {} + && \
