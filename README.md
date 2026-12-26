@@ -100,7 +100,7 @@ Use Python 3.12 or newer:
 ```bash
 python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\\Scripts\\activate
-pip install -e ".[dev]"
+pip install -e ".[dev,ai]"
 ```
 
 ## 4. Run database migrations
