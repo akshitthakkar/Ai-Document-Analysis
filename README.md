@@ -1,9 +1,9 @@
 # AI Document Analysis Platform
 
 A microservice-based platform for uploading PDF documents, indexing them for
-retrieval-augmented generation (RAG), and chatting with them over an LLM
-(Gemini). Real Postgres, Redis, and RabbitMQ - run locally via Docker,
-application services run as plain Python processes.
+retrieval-augmented generation (RAG), and chatting with them over Gemini.
+The full local stack (PostgreSQL, Redis, RabbitMQ, APIs, worker processes, and
+static frontend) is orchestrated with Docker Compose.
 
 ## Architecture
 
@@ -27,7 +27,8 @@ application services run as plain Python processes.
                  +------>|  chat-service    |  :8003   Redis (cache + session)
                          +------------------+           Gemini API (LLM)
 
-Infra (Docker):  Postgres :5432   Redis :6379   RabbitMQ :5672 (mgmt UI :15672)
+Docker host ports: PostgreSQL :5434 -> container :5432 | Redis :6379 |
+RabbitMQ AMQP :5673 -> container :5673 | RabbitMQ management UI :15673
 ```
 
 **Strict rules this codebase follows everywhere (do not deviate):**
@@ -47,37 +48,60 @@ Infra (Docker):  Postgres :5432   Redis :6379   RabbitMQ :5672 (mgmt UI :15672)
 | `ai-worker-service` | 8004 | Celery worker (embeds + indexes chunks in FAISS) + Celery beat (scheduled jobs) + internal search API |
 | `chat-service` | 8003 | RAG query endpoint: retrieval + Gemini call + Redis caching/session |
 
-## 1. Start infrastructure (Docker)
+## 1. Configure local environment
 
-```bash
-docker compose up -d
-docker compose ps                 # all three should be "healthy"
-```
-
-Verify each is reachable:
-```bash
-docker exec ai-doc-redis redis-cli ping                 # -> PONG
-docker exec ai-doc-postgres pg_isready -U postgres       # -> accepting connections
-# RabbitMQ management UI: http://localhost:15672  (guest / guest)
-```
-
-## 2. Install dependencies
-
-One shared virtual environment for the whole monorepo:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e .
-```
-
-## 3. Configure environment
+Create your local environment file before starting Docker Compose:
 
 ```bash
 cp .env.example .env
 ```
-Fill in `GEMINI_API_KEY` (required for chat-service to actually call the LLM).
-Everything else defaults to the Docker Compose values above.
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The checked-in values are for local development only. Replace the placeholder
+JWT secret before exposing any service outside your machine. Set
+`GEMINI_API_KEY` only when you want to call Gemini; retrieval and document
+indexing can be tested separately.
+
+## 2. Start the full stack
+
+```bash
+docker compose up --build -d
+docker compose ps
+```
+
+Compose starts PostgreSQL, Redis, RabbitMQ, database migrations, the five
+FastAPI applications, the Celery worker and beat processes, and the static
+frontend. The frontend is available at http://localhost:3000 and the gateway
+at http://localhost:8000.
+
+Port mappings:
+- PostgreSQL: host `localhost:5434` to container `:5432`
+- Redis: host `localhost:6379`
+- RabbitMQ AMQP: host `localhost:5673`
+- RabbitMQ management UI: http://localhost:15673 (local guest credentials)
+
+Verify infrastructure health:
+
+```bash
+docker exec ai-doc-redis redis-cli -a local-dev-redis-password ping
+docker exec ai-doc-postgres pg_isready -U postgres
+docker exec ai-doc-rabbitmq-celery rabbitmq-diagnostics ping
+```
+
+## 3. Install Python dependencies (for running services directly)
+
+Use Python 3.12 or newer:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\\Scripts\\activate
+pip install -e ".[dev]"
+```
 
 ## 4. Run database migrations
 
@@ -144,11 +168,11 @@ curl -X POST http://localhost:8000/api/v1/chat/query \
 
 ## Troubleshooting
 
-- **Port already in use** - another process is bound to 5432/6379/5672/8000-8004; stop it or change the port in `docker-compose.yml` / your uvicorn command.
+- **Port already in use** - another process is bound to 5434/6379/5673/8000-8004; stop it or change the port in `docker-compose.yml` / your uvicorn command.
 - **`ModuleNotFoundError: shared`** - you forgot `PYTHONPATH=.` (must be run from the project root) or `--app-dir <service>` for uvicorn.
-- **Celery worker never picks up a job** - check `docker compose logs rabbitmq` and confirm `RABBITMQ_HOST=localhost` in `.env` matches how you exposed the container port.
+- **Celery worker never picks up a job** - check `docker compose logs rabbitmq-celery`. Compose containers connect to `rabbitmq-celery:5673`; host-run processes connect to `localhost:5673`.
 - **`GEMINI_API_KEY` errors** - chat-service will raise a clear 502 if the key is missing; retrieval (FAISS search) still works without it.
-- **Alembic can't connect** - Postgres must be up and `POSTGRES_*` in `.env` must match `docker-compose.yml`.
+- **Alembic can't connect** - Postgres must be healthy. Host-run processes use `localhost:5434`; Compose services use `postgres:5432`.
 
 ## Project layout
 
