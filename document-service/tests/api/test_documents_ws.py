@@ -2,6 +2,7 @@
 Run from document-service/:
     pytest tests/api/test_documents_ws.py -q
 """
+import asyncio
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +16,13 @@ from shared.security.oauth import CurrentUser
 async def _fake_status_stream(messages: list[dict]):
     for message in messages:
         yield message
+
+
+async def _neverending_status_stream():
+    # Hold the subscription open until the route cancels it after disconnect.
+    await asyncio.Event().wait()
+    if False:
+        yield {}
 
 
 def test_ws_rejects_connection_with_no_token():
@@ -79,7 +87,7 @@ def test_ws_disconnects_are_cleaned_up_from_the_connection_manager():
         return_value=CurrentUser(id=user_id, raw_claims={}),
     ), patch(
         "app.api.v1.documents_ws.subscribe_document_status",
-        return_value=_fake_status_stream([]),  # never sends anything
+        return_value=_neverending_status_stream(),  # remains open until disconnect
     ):
         client = TestClient(app)
         with client.websocket_connect("/api/v1/documents/ws?token=valid-token"):
