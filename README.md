@@ -83,7 +83,7 @@ Port mappings:
 - PostgreSQL: host `localhost:5434` to container `:5432`
 - Redis: host `localhost:6379`
 - RabbitMQ AMQP: host `localhost:5673`
-- RabbitMQ management UI: http://localhost:15673 (local guest credentials)
+- RabbitMQ management UI: http://localhost:15673 (local development credentials: `app` / `local-dev-rabbitmq-password`).
 
 Verify infrastructure health:
 
