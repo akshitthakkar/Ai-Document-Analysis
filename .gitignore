@@ -9,9 +9,8 @@ dist/
 .venv/
 venv/
 
-# Env files (keep .env.example only)
+# Env files
 .env
-.env.example
 auth-service/.env
 document-service/.env
 ai-worker-service/.env
