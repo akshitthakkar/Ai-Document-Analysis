@@ -40,7 +40,9 @@ class GeminiClient:
         url=f"/models/{settings.GEMINI_MODEL}:generateContent"
         body={"contents":[{"parts": [{"text":prompt}]}]}
 
-        response = await self._post_with_rate_limit_retry(\n            url, body, headers={"x-goog-api-key": settings.GEMINI_API_KEY}\n        )
+        response = await self._post_with_rate_limit_retry(
+            url, body, headers={"x-goog-api-key": settings.GEMINI_API_KEY}
+        )
 
         # Gemini (or anything sitting in front of it - a proxy, a load
         # balancer, a network-policy block) doesn't guarantee a JSON body
@@ -83,7 +85,11 @@ class GeminiClient:
         url=f"/models/{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse"
         body={"contents":[{"parts": [{"text":prompt}]}]}
 
-        async with self._client.stream(\n            "POST", url, json=body,\n            headers={"x-goog-api-key": settings.GEMINI_API_KEY},\n            timeout=_STREAM_TIMEOUT\n        ) as response:
+        async with self._client.stream(
+            "POST", url, json=body,
+            headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+            timeout=_STREAM_TIMEOUT
+        ) as response:
             if response.status_code >= 400:
                 await response.aread()
                 try:
@@ -110,7 +116,9 @@ class GeminiClient:
                 if text:
                     yield text
 
-    async def _post_with_rate_limit_retry(\n        self, url: str, body: dict, headers: dict[str, str]\n    ) -> httpx.Response:
+    async def _post_with_rate_limit_retry(
+        self, url: str, body: dict, headers: dict[str, str]
+    ) -> httpx.Response:
         delay = 1.0
         for attempt in range(self._MAX_RATE_LIMIT_RETRIES + 1):
             response = await self._client.post(url, json=body, headers=headers)
