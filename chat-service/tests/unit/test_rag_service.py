@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from tests.conftest import make_search_response
 
