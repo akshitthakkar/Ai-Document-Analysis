@@ -12,6 +12,16 @@ RATELIMIT_PREFIX="ratelimit:"
 DOCUMENT_STATUS_CHANNEL_PREFIX="document_status:"
 TOKEN_BLACKLIST_PREFIX="token_blacklist:"
 
+# Increment and set the fixed-window expiry atomically. A process crash
+# between INCR and EXPIRE would otherwise leave a permanent counter key.
+_RATE_LIMIT_SCRIPT = """
+local current = redis.call("INCR", KEYS[1])
+if current == 1 then
+    redis.call("EXPIRE", KEYS[1], ARGV[1])
+end
+return current
+"""
+
 @lru_cache
 def get_redis_pool() -> redis.ConnectionPool:
     return redis.ConnectionPool(
@@ -116,8 +126,8 @@ class RateLimiter:
         self._redis=get_redis()
     async def is_allowed(self,identity:str) -> tuple[bool,int]:
         key=f"{RATELIMIT_PREFIX}{identity}"
-        current=await self._redis.incr(key)
-        if current == 1 :
-            await self._redis.expire(key,self.window_seconds)
+        current=await self._redis.eval(
+            _RATE_LIMIT_SCRIPT, 1, key, self.window_seconds
+        )
         remaining=max(self.limit-current,0)
         return current <=self.limit,remaining   
