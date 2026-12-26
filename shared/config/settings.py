@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # AI
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL:str="gemini-2.0-flash"
+    GEMINI_MODEL:str="gemini-3.5-flash-lite"
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
     EMBEDDING_MODEL:str = "all-MiniLM-L6-v2"
 
