@@ -37,10 +37,10 @@ class GeminiClient:
         if not settings.GEMINI_API_KEY:
             raise LLMError("GEMINI_API_KEY is not configured")
 
-        url=f"/models/{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+        url=f"/models/{settings.GEMINI_MODEL}:generateContent"
         body={"contents":[{"parts": [{"text":prompt}]}]}
 
-        response = await self._post_with_rate_limit_retry(url, body)
+        response = await self._post_with_rate_limit_retry(\n            url, body, headers={"x-goog-api-key": settings.GEMINI_API_KEY}\n        )
 
         # Gemini (or anything sitting in front of it - a proxy, a load
         # balancer, a network-policy block) doesn't guarantee a JSON body
@@ -80,10 +80,10 @@ class GeminiClient:
         if not settings.GEMINI_API_KEY:
             raise LLMError("GEMINI_API_KEY is not configured")
 
-        url=f"/models/{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse&key={settings.GEMINI_API_KEY}"
+        url=f"/models/{settings.GEMINI_MODEL}:streamGenerateContent?alt=sse"
         body={"contents":[{"parts": [{"text":prompt}]}]}
 
-        async with self._client.stream("POST",url,json=body,timeout=_STREAM_TIMEOUT) as response:
+        async with self._client.stream(\n            "POST", url, json=body,\n            headers={"x-goog-api-key": settings.GEMINI_API_KEY},\n            timeout=_STREAM_TIMEOUT\n        ) as response:
             if response.status_code >= 400:
                 await response.aread()
                 try:
@@ -110,10 +110,10 @@ class GeminiClient:
                 if text:
                     yield text
 
-    async def _post_with_rate_limit_retry(self, url: str, body: dict) -> httpx.Response:
+    async def _post_with_rate_limit_retry(\n        self, url: str, body: dict, headers: dict[str, str]\n    ) -> httpx.Response:
         delay = 1.0
         for attempt in range(self._MAX_RATE_LIMIT_RETRIES + 1):
-            response = await self._client.post(url, json=body)
+            response = await self._client.post(url, json=body, headers=headers)
             if response.status_code != 429:
                 return response
             if attempt == self._MAX_RATE_LIMIT_RETRIES:
