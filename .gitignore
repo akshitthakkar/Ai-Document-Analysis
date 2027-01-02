@@ -31,3 +31,4 @@ ai-worker-service/celerybeat-schedule
 .gitignore
 ai-worker-service/celerybeat-schedule-wal
 ai-worker-service/celerybeat-schedule-shm
+!.env.example

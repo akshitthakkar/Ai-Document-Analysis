@@ -27,7 +27,7 @@ application services run as plain Python processes.
                  +------>|  chat-service    |  :8003   Redis (cache + session)
                          +------------------+           Gemini API (LLM)
 
-Infra (Docker):  Postgres :5432   Redis :6379   RabbitMQ :5672 (mgmt UI :15672)
+Infra (Docker):  Postgres :5434   Redis :6379   RabbitMQ :5673 (mgmt UI :15673)
 ```
 
 **Strict rules this codebase follows everywhere (do not deviate):**
@@ -47,10 +47,19 @@ Infra (Docker):  Postgres :5432   Redis :6379   RabbitMQ :5672 (mgmt UI :15672)
 | `ai-worker-service` | 8004 | Celery worker (embeds + indexes chunks in FAISS) + Celery beat (scheduled jobs) + internal search API |
 | `chat-service` | 8003 | RAG query endpoint: retrieval + Gemini call + Redis caching/session |
 
+## Quick start (everything in Docker)
+
+```bash
+cp .env.example .env   # fill in the placeholders
+docker compose up -d --build
+```
+
+The gateway is on http://localhost:8000. For local development without containers for the services, follow the steps below, and set `POSTGRES_PORT=5434` and `RABBITMQ_PORT=5673` in `.env`.
+
 ## 1. Start infrastructure (Docker)
 
 ```bash
-docker compose up -d
+docker compose up -d postgres redis rabbitmq-celery
 docker compose ps                 # all three should be "healthy"
 ```
 
@@ -58,7 +67,7 @@ Verify each is reachable:
 ```bash
 docker exec ai-doc-redis redis-cli ping                 # -> PONG
 docker exec ai-doc-postgres pg_isready -U postgres       # -> accepting connections
-# RabbitMQ management UI: http://localhost:15672  (guest / guest)
+# RabbitMQ management UI: http://localhost:15673  (guest / guest)
 ```
 
 ## 2. Install dependencies
@@ -77,7 +86,7 @@ pip install -e .
 cp .env.example .env
 ```
 Fill in `GEMINI_API_KEY` (required for chat-service to actually call the LLM).
-Everything else defaults to the Docker Compose values above.
+Replace the other <placeholders> with the values in `docker-compose.yml`.
 
 ## 4. Run database migrations
 
@@ -146,7 +155,7 @@ curl -X POST http://localhost:8000/api/v1/chat/query \
 
 - **Port already in use** - another process is bound to 5432/6379/5672/8000-8004; stop it or change the port in `docker-compose.yml` / your uvicorn command.
 - **`ModuleNotFoundError: shared`** - you forgot `PYTHONPATH=.` (must be run from the project root) or `--app-dir <service>` for uvicorn.
-- **Celery worker never picks up a job** - check `docker compose logs rabbitmq` and confirm `RABBITMQ_HOST=localhost` in `.env` matches how you exposed the container port.
+- **Celery worker never picks up a job** - check `docker compose logs rabbitmq-celery` and confirm `RABBITMQ_HOST=localhost` in `.env` matches how you exposed the container port.
 - **`GEMINI_API_KEY` errors** - chat-service will raise a clear 502 if the key is missing; retrieval (FAISS search) still works without it.
 - **Alembic can't connect** - Postgres must be up and `POSTGRES_*` in `.env` must match `docker-compose.yml`.
 
@@ -161,5 +170,35 @@ document-service/         # upload, extraction, chunking, Postgres `documents`
 ai-worker-service/        # Celery worker/beat, embeddings, FAISS, internal search API
 chat-service/             # RAG orchestration, Gemini client, Redis cache/session
 gateway-service/          # public entrypoint, rate limiting, reverse proxy
-docker-compose.yml        # Postgres + Redis + RabbitMQ only
+docker-compose.yml        # infrastructure and all services
 ```
+
+## Features
+
+- Register, log in and refresh with JWT authentication
+- PDF upload, text extraction, chunking and background embedding
+- Questions answered from your documents (RAG with FAISS and Gemini)
+- Redis rate limiting, caching and chat sessions
+
+## Technology stack
+
+Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, Celery, FAISS, sentence-transformers, Gemini API, Docker Compose, pytest
+
+## API documentation
+
+With a service running, FastAPI serves interactive docs at `/docs`, for example http://localhost:8001/docs for the auth service.
+
+## Testing
+
+Install the dependencies, plus `pytest pytest-asyncio hypothesis greenlet`. The settings variables must be present (see `.env.example`). Then run each suite from its folder:
+
+```bash
+cd auth-service && PYTHONPATH=.:.. python -m pytest
+```
+
+Suites: `shared` and the five service folders. See `.github/workflows/ci.yml` for the exact CI steps.
+
+## Links
+
+- [Source code](https://github.com/akshitthakkar/Ai-Document-Analysis)
+- There is no hosted demo.

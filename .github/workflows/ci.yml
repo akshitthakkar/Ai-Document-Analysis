@@ -1,0 +1,41 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  POSTGRES_HOST: localhost
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: test
+  POSTGRES_USER: test
+  POSTGRES_PASSWORD: test
+  JWT_SECRET_KEY: ci-only-dummy-secret-not-for-production
+  JWT_ALGORITHM: HS256
+  ACCESS_TOKEN_EXPIRE_MINUTES: "15"
+  REDIS_HOST: localhost
+  REDIS_PORT: "6379"
+  RABBITMQ_HOST: localhost
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: test
+  RABBITMQ_PASSWORD: test
+  GEMINI_API_KEY: dummy
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [shared, auth-service, document-service, chat-service, ai-worker-service, gateway-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies (torch and sentence-transformers are not needed by the tests)
+        run: |
+          python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb'))['project']; print('\n'.join(d for d in p['dependencies'] if d!='sentence-transformers'))" > /tmp/req.txt
+          pip install -r /tmp/req.txt pytest pytest-asyncio hypothesis greenlet ruff==0.8.4
+      - name: Lint (syntax errors and undefined names)
+        run: ruff check --select E9,F63,F7,F82 .
+      - name: Test
+        working-directory: ${{ matrix.suite }}
+        run: PYTHONPATH=.:.. python -m pytest
